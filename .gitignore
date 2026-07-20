@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+Package.resolved
+
+# Local, secret-bearing config must never be committed.
+config.json
+*.local.json

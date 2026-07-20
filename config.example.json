@@ -1,0 +1,13 @@
+{
+  "mqtt": {
+    "host": "homeassistant.local",
+    "port": 1883,
+    "username": "mqtt_user",
+    "password": "mqtt_password",
+    "clientId": "mac-callstatus"
+  },
+  "topicPrefix": "mac",
+  "discoveryPrefix": "homeassistant",
+  "sensorName": "Work Call",
+  "deviceClass": "running"
+}
