@@ -1,5 +1,7 @@
 # callstatus
 
+![](image.png)
+
 A tiny macOS background service that detects when you're **in a work call** — i.e. when
 any app is using your **microphone or camera** — and mirrors it into **Home Assistant**
 over MQTT as two entities under one device (named after your Mac):
