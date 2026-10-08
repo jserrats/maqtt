@@ -13,7 +13,15 @@ struct Config {
         var clientId: String?
     }
 
+    /// Home Assistant HTTP API access, used to fetch notification images given as
+    /// HA-relative paths (e.g. `/api/camera_proxy/camera.front_door`).
+    struct HomeAssistantAPI {
+        var url: URL?
+        var token: String?
+    }
+
     var mqtt: MQTT
+    var homeassistant: HomeAssistantAPI
     /// Root namespace for state/availability topics. The Mac's hostname slug is appended.
     var topicPrefix: String
     /// Home Assistant MQTT discovery prefix (matches HA's `mqtt:` integration setting).
@@ -22,11 +30,13 @@ struct Config {
     var sensorName: String
     /// HA binary_sensor device_class (e.g. "running", "sound", "occupancy").
     var deviceClass: String
+    /// Name of the HA notify entity within the device.
+    var notifyName: String
 
-    /// Loads config from `$CALLSTATUS_CONFIG` or `~/.config/callstatus/config.json`.
+    /// Loads config from `$MAQTT_CONFIG` or `~/.config/maqtt/config.json`.
     static func load() throws -> Config {
-        let path = ProcessInfo.processInfo.environment["CALLSTATUS_CONFIG"]
-            ?? (NSString(string: "~/.config/callstatus/config.json").expandingTildeInPath)
+        let path = ProcessInfo.processInfo.environment["MAQTT_CONFIG"]
+            ?? (NSString(string: "~/.config/maqtt/config.json").expandingTildeInPath)
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         return try JSONDecoder().decode(Config.self, from: data)
     }
@@ -35,16 +45,31 @@ struct Config {
 // Manual Codable so unspecified fields fall back to defaults.
 extension Config: Decodable {
     enum CodingKeys: String, CodingKey {
-        case mqtt, topicPrefix, discoveryPrefix, sensorName, deviceClass
+        case mqtt, homeassistant, topicPrefix, discoveryPrefix, sensorName, deviceClass, notifyName
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mqtt = try c.decode(MQTT.self, forKey: .mqtt)
-        topicPrefix = (try c.decodeIfPresent(String.self, forKey: .topicPrefix)) ?? "mac"
+        homeassistant = (try c.decodeIfPresent(HomeAssistantAPI.self, forKey: .homeassistant))
+            ?? HomeAssistantAPI(url: nil, token: nil)
+        topicPrefix = (try c.decodeIfPresent(String.self, forKey: .topicPrefix)) ?? "maqtt"
         discoveryPrefix = (try c.decodeIfPresent(String.self, forKey: .discoveryPrefix)) ?? "homeassistant"
         sensorName = (try c.decodeIfPresent(String.self, forKey: .sensorName)) ?? "Work Call"
         deviceClass = (try c.decodeIfPresent(String.self, forKey: .deviceClass)) ?? "running"
+        notifyName = (try c.decodeIfPresent(String.self, forKey: .notifyName)) ?? "Desktop"
+    }
+}
+
+extension Config.HomeAssistantAPI: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case url, token
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = try c.decodeIfPresent(String.self, forKey: .url).flatMap { URL(string: $0) }
+        token = try c.decodeIfPresent(String.self, forKey: .token)
     }
 }
 

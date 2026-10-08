@@ -1,19 +1,29 @@
-# callstatus
+# maqtt
 
 ![](image.png)
 
-A tiny macOS background service that detects when you're **in a work call** — i.e. when
-any app is using your **microphone or camera** — and mirrors it into **Home Assistant**
-over MQTT as two entities under one device (named after your Mac):
+A tiny macOS background service that bridges your Mac and **Home Assistant** over MQTT,
+in both directions:
 
-- a **binary sensor** — on when you're in a call;
-- a **sensor** — the name of the app using the mic/camera (e.g. `zoom.us`,
-  `Google Chrome`, or `Camera` for camera-only apps we can't name; `None` when idle).
+- **Call status → HA.** Detects when you're **in a work call** — i.e. when any app is
+  using your **microphone or camera** — and publishes it as:
+  - a **binary sensor** — on when you're in a call;
+  - a **sensor** — the name of the app using the mic/camera (e.g. `zoom.us`,
+    `Google Chrome`, or `Camera` for camera-only apps we can't name; `None` when idle).
+- **Notifications HA → Mac.** Anything sent to the **notify entity** (or published to the
+  notify topic) pops up as a native macOS notification — optionally with a **link** opened
+  on click, **action buttons** that open links, and an **image** (e.g. a camera snapshot).
 
-Use it to trigger automations: turn on an "on air" light, set Do Not Disturb, pause the
-living-room speaker, etc.
+All entities live under one HA device named after your Mac, and appear automatically via
+[MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery) — no
+YAML editing in HA.
+
+Use it to trigger automations (turn on an "on air" light, pause the living-room speaker
+when you join a call) and to get doorbell snapshots, alerts and reminders on your desktop.
 
 ## How it works
+
+### Call status
 
 - **Microphone:** reads the per-process CoreAudio property
   `kAudioProcessPropertyIsRunningInput` to see whether any *app* is capturing input.
@@ -29,18 +39,39 @@ living-room speaker, etc.
   sensor flips within about a second. A lightweight 2-second reconcile re-reads the true
   state as a backstop, since some apps (notably Chrome, via its helper processes) don't
   always deliver a "stopped" notification when a call ends.
-- State is published to Home Assistant using the [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery)
-  protocol, so the sensor appears automatically — no YAML editing in HA.
-- A Last Will marks the sensor **unavailable** if the Mac sleeps or the service stops.
 
-The Home Assistant **device is named after your Mac's hostname**, and all topics/ids are
-derived from it, so several Macs can share one broker without colliding.
+### Notifications
+
+- maqtt subscribes to `maqtt/<slug>/notify` and shows each message through the macOS
+  notification center (`UserNotifications`).
+- That API only works for real apps, so maqtt is installed as a minimal, ad-hoc signed
+  **`~/Applications/maqtt.app`** (no Dock icon). On first start macOS asks you to **allow
+  notifications from maqtt**; you can change this later in System Settings › Notifications.
+- Images are downloaded and attached to the notification. Paths like
+  `/api/camera_proxy/camera.front_door` are fetched from Home Assistant using the
+  configured URL and long-lived access token; absolute `http(s)` URLs are fetched as-is.
+
+### MQTT
+
+| Topic                                                    | Purpose                          |
+|----------------------------------------------------------|----------------------------------|
+| `maqtt/<slug>/availability`                              | `online`/`offline` (Last Will)   |
+| `maqtt/<slug>/call/state`                                | `ON`/`OFF`                       |
+| `maqtt/<slug>/call/app`                                  | App using the mic/camera         |
+| `maqtt/<slug>/notify`                                    | Incoming notifications           |
+| `homeassistant/{binary_sensor,sensor,notify}/<slug>_maqtt_*/config` | Discovery (retained)  |
+
+`<slug>` is your Mac's name, lowercased (e.g. `jaumes_macbook_pro`), so several Macs can
+share one broker without colliding. A Last Will marks every entity **unavailable** if the
+Mac sleeps or the service stops.
 
 ## Requirements
 
 - macOS 14+ (uses the per-process CoreAudio API) and the Swift toolchain (`swift --version`).
 - An MQTT broker reachable from the Mac (e.g. the Home Assistant Mosquitto add-on) with
-  the MQTT integration enabled in HA.
+  the MQTT integration enabled in HA (2024.5+ for the notify entity).
+- Optional: a Home Assistant [long-lived access token](https://www.home-assistant.io/docs/authentication/#your-account-profile)
+  (Profile › Security) for HA-hosted notification images.
 
 ## Setup
 
@@ -49,75 +80,158 @@ derived from it, so several Macs can share one broker without colliding.
 ```
 
 On the first run (when no config exists yet) the installer **prompts you** for your MQTT
-broker host, port, username/password, and a few optional settings, writes them to
-`~/.config/callstatus/config.json` (mode 600), then builds a release binary into
-`~/.local/bin/callstatus`, installs a LaunchAgent (`com.jserrats.callstatus`), and starts
+broker, the optional HA URL + token, and a few optional settings, and writes them to
+`~/.config/maqtt/config.json` (mode 600). It then builds a release binary, assembles and
+signs `~/Applications/maqtt.app`, installs a LaunchAgent (`com.jserrats.maqtt`) and starts
 it (restarting at login and on crash).
 
 On later runs it uses the existing config and just rebuilds/reloads. To reconfigure from
-scratch, delete `~/.config/callstatus/config.json` and run `./install.sh` again (or edit
-the file directly — see the table below).
+scratch, delete `~/.config/maqtt/config.json` and run `./install.sh` again (or edit the
+file directly — see the table below).
 
 ### Configuration
 
 Only `mqtt.host` is required; everything else has a default.
 
-| Key               | Default          | Notes                                             |
-|-------------------|------------------|---------------------------------------------------|
-| `mqtt.host`       | —                | Broker hostname/IP (required)                     |
-| `mqtt.port`       | `1883`           |                                                   |
-| `mqtt.username`   | —                | Broker credentials (optional)                     |
-| `mqtt.password`   | —                |                                                   |
-| `mqtt.clientId`   | `callstatus-<slug>` |                                                |
-| `topicPrefix`     | `mac`            | Root of the state/availability topics             |
-| `discoveryPrefix` | `homeassistant`  | Must match HA's MQTT discovery prefix             |
-| `sensorName`      | `Work Call`      | Entity name within the HA device                  |
-| `deviceClass`     | `running`        | Any HA binary_sensor device_class                 |
+| Key                   | Default          | Notes                                              |
+|-----------------------|------------------|----------------------------------------------------|
+| `mqtt.host`           | —                | Broker hostname/IP (required)                      |
+| `mqtt.port`           | `1883`           |                                                    |
+| `mqtt.username`       | —                | Broker credentials (optional)                      |
+| `mqtt.password`       | —                |                                                    |
+| `mqtt.clientId`       | `maqtt-<slug>`   |                                                    |
+| `homeassistant.url`   | —                | e.g. `http://homeassistant.local:8123`; needed for `/api/...` image paths |
+| `homeassistant.token` | —                | Long-lived access token, sent only to `homeassistant.url` |
+| `topicPrefix`         | `maqtt`          | Root of the state/availability/notify topics       |
+| `discoveryPrefix`     | `homeassistant`  | Must match HA's MQTT discovery prefix              |
+| `sensorName`          | `Work Call`      | Call sensor name within the HA device              |
+| `deviceClass`         | `running`        | Any HA binary_sensor device_class                  |
+| `notifyName`          | `Desktop`        | Notify entity name within the HA device            |
+
+## Sending notifications from Home Assistant
+
+**Plain text** — use the notify entity:
+
+```yaml
+action: notify.send_message
+target:
+  entity_id: notify.jaumes_macbook_pro_desktop
+data:
+  message: "The washing machine has finished"
+```
+
+**Rich** — publish a JSON payload to the notify topic. Only `message` is required:
+
+| Field      | Description                                                         |
+|------------|---------------------------------------------------------------------|
+| `message`  | Body text                                                           |
+| `title`    | Title (default `Home Assistant`)                                    |
+| `subtitle` | Subtitle                                                            |
+| `url`      | Opened when the notification is clicked                             |
+| `image`    | HA path (`/api/camera_proxy/camera.x`, `/local/x.png`) or absolute URL |
+| `actions`  | List of `{title, url}` buttons                                      |
+
+```yaml
+action: mqtt.publish
+data:
+  topic: maqtt/jaumes_macbook_pro/notify
+  payload: >-
+    {{ {
+      "title": "Doorbell",
+      "message": "Someone is at the front door",
+      "image": "/api/camera_proxy/camera.front_door",
+      "url": "http://homeassistant.local:8123/dashboard-cameras",
+      "actions": [
+        {"title": "Open camera", "url": "http://homeassistant.local:8123/dashboard-cameras"},
+        {"title": "Unlock", "url": "http://homeassistant.local:8123/dashboard-door"}
+      ]
+    } | tojson }}
+```
+
+A payload that isn't JSON is shown as-is as the message.
 
 ## Run manually (for testing)
 
 ```sh
 swift build
-.build/debug/callstatus          # reads ~/.config/callstatus/config.json
+.build/debug/maqtt          # reads ~/.config/maqtt/config.json
 # or point at a specific file:
-CALLSTATUS_CONFIG=./my.json .build/debug/callstatus
+MAQTT_CONFIG=./my.json .build/debug/maqtt
 ```
+
+Running the bare binary works for call status, but **notifications are disabled** outside
+the app bundle (it logs a warning). To test notifications, use the installed bundle.
 
 ### Probe mode (no MQTT)
 
-To just watch detection on the terminal — handy for diagnosing false positives — run:
+To just watch call detection on the terminal — handy for diagnosing false positives — run:
 
 ```sh
-.build/debug/callstatus --probe
+.build/debug/maqtt --probe
 ```
 
 It prints which processes are capturing the mic and each camera's state, then logs every
 `free` ↔ `IN CALL` transition. No config or broker needed.
 
-### Watching MQTT
-
-Watch the MQTT traffic from another shell:
+### Test a notification (no MQTT)
 
 ```sh
-mosquitto_sub -h <broker> -u <user> -P <pass> -v \
-  -t 'mac/#' -t 'homeassistant/binary_sensor/#' -t 'homeassistant/sensor/#'
+~/Applications/maqtt.app/Contents/MacOS/maqtt --notify \
+  '{"title": "Test", "message": "Hello", "url": "https://example.com",
+    "actions": [{"title": "Home Assistant", "url": "http://homeassistant.local:8123"}]}'
 ```
 
-You should see the two retained discovery configs and, under your hostname slug, an `OFF`
-state plus a `None` app. Join a call (or open Photo Booth / start dictation) and the state
-flips to `ON` and the app sensor shows the responsible app.
+It stays running (Ctrl-C to stop) so clicks are handled. If the service is also running,
+a click may be handled by either process; both open the same link.
+
+### Watching MQTT
+
+With your broker credentials in env vars:
+
+```sh
+mosquitto_sub -h <broker> -u "$MQTT_USER" -P "$MQTT_PASS" -v \
+  -t 'maqtt/#' -t 'homeassistant/+/+/config'
+```
+
+You should see the three retained discovery configs and, under your hostname slug, an
+`OFF` state plus a `None` app. Join a call (or open Photo Booth / start dictation) and the
+state flips to `ON` and the app sensor shows the responsible app. Publish to
+`maqtt/<slug>/notify` to trigger a notification.
 
 ## Managing the service
 
 ```sh
-launchctl print  gui/$(id -u)/com.jserrats.callstatus   # status
-launchctl bootout gui/$(id -u)/com.jserrats.callstatus  # stop & unload
-tail -f ~/Library/Logs/callstatus.log                   # logs
+launchctl print  gui/$(id -u)/com.jserrats.maqtt   # status
+launchctl bootout gui/$(id -u)/com.jserrats.maqtt  # stop & unload
+tail -f ~/Library/Logs/maqtt.log                   # logs
 ```
+
+## Upgrading from callstatus
+
+maqtt replaces the earlier `callstatus` service, with new topics and entity ids.
+`install.sh` stops and removes the old `com.jserrats.callstatus` LaunchAgent and binary,
+and pre-fills its prompts from `~/.config/callstatus/config.json` (left in place; delete it
+once you're happy).
+
+The old HA entities stay behind as unavailable. Delete the old device in HA
+(Settings › Devices) and clear its retained discovery configs:
+
+```sh
+for t in binary_sensor/<slug>_call sensor/<slug>_call_app; do
+  mosquitto_pub -h <broker> -u "$MQTT_USER" -P "$MQTT_PASS" -r -n -t "homeassistant/$t/config"
+done
+```
+
+Then update any automations to use the new entities.
 
 ## Notes / limitations
 
 - "Mic in use" counts **any** app capturing the mic, not just calls — dictation or Voice
   Memos will also flip it on. Use `--probe` to see exactly which app is responsible.
-- Secrets live in `~/.config/callstatus/config.json` (outside git). `config.json` is
-  gitignored.
+- If notifications arrive (the log shows `notification: …`) but nothing appears, they're
+  not allowed: macOS only asks once, so a dismissed prompt counts as "no". Turn on
+  **Allow notifications** for maqtt in System Settings › Notifications.
+- Notification images must be PNG, JPEG or GIF and download within 10 seconds; if the
+  download fails, the notification is shown without the image.
+- Secrets (MQTT password, HA token) live in `~/.config/maqtt/config.json` (outside git,
+  mode 600). `config.json` is gitignored.

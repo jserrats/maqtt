@@ -4,10 +4,15 @@
     "port": 1883,
     "username": "mqtt_user",
     "password": "mqtt_password",
-    "clientId": "mac-callstatus"
+    "clientId": "maqtt-mymac"
   },
-  "topicPrefix": "mac",
+  "homeassistant": {
+    "url": "http://homeassistant.local:8123",
+    "token": "long-lived-access-token"
+  },
+  "topicPrefix": "maqtt",
   "discoveryPrefix": "homeassistant",
   "sensorName": "Work Call",
-  "deviceClass": "running"
+  "deviceClass": "running",
+  "notifyName": "Desktop"
 }

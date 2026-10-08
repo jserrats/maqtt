@@ -3,12 +3,15 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.jserrats.callstatus</string>
+    <string>com.jserrats.maqtt</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>__BINARY_PATH__</string>
     </array>
+
+    <key>AssociatedBundleIdentifiers</key>
+    <string>com.jserrats.maqtt</string>
 
     <key>RunAtLoad</key>
     <true/>
@@ -17,7 +20,7 @@
     <true/>
 
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>Interactive</string>
 
     <key>StandardOutPath</key>
     <string>__LOG_PATH__</string>

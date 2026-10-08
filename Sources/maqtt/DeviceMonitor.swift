@@ -30,7 +30,7 @@ final class DeviceMonitor {
     /// Chrome releases the mic/camera via its helper processes.
     private static let reconcileInterval: TimeInterval = 2
 
-    private let queue = DispatchQueue(label: "com.jserrats.callstatus.monitor")
+    private let queue = DispatchQueue(label: "com.jserrats.maqtt.monitor")
     private var listenedProcesses = Set<AudioObjectID>()
     private var listenedCameras = Set<CMIOObjectID>()
     private var lastStatus: CallStatus?

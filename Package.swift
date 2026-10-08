@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "callstatus",
+    name: "maqtt",
     platforms: [
         .macOS(.v14)
     ],
@@ -11,13 +11,14 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "callstatus",
+            name: "maqtt",
             dependencies: [
                 .product(name: "MQTTNIO", package: "mqtt-nio"),
             ],
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("CoreMediaIO"),
+                .linkedFramework("UserNotifications"),
             ]
         )
     ]
