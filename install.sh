@@ -187,7 +187,17 @@ sed -e "s|__BINARY_PATH__|$BIN_PATH|g" \
 
 echo "==> (Re)loading service"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST_DEST"
+# bootout can return before the old instance is fully unloaded, and bootstrapping too early
+# fails with "5: Input/output error" (leaving the service stopped), so retry for ~10s.
+for attempt in {1..20}; do
+    if bootstrap_error="$(launchctl bootstrap "gui/$(id -u)" "$PLIST_DEST" 2>&1)"; then
+        break
+    elif [[ $attempt -eq 20 ]]; then
+        echo "error: could not load $LABEL: $bootstrap_error" >&2
+        exit 1
+    fi
+    sleep 0.5
+done
 launchctl enable "gui/$(id -u)/$LABEL"
 
 echo
