@@ -55,15 +55,17 @@ when you join a call) and to get doorbell snapshots, alerts and reminders on you
 
 | Topic                                                    | Purpose                          |
 |----------------------------------------------------------|----------------------------------|
-| `maqtt/<slug>/availability`                              | `online`/`offline` (Last Will)   |
-| `maqtt/<slug>/call/state`                                | `ON`/`OFF`                       |
-| `maqtt/<slug>/call/app`                                  | App using the mic/camera         |
+| `maqtt/<slug>/status`                                    | Call status + connectivity, as JSON (retained, Last Will) |
 | `maqtt/<slug>/notify`                                    | Incoming notifications           |
 | `homeassistant/{binary_sensor,sensor,notify}/<slug>_maqtt_*/config` | Discovery (retained)  |
 
 `<slug>` is your Mac's name, lowercased (e.g. `jaumes_macbook_pro`), so several Macs can
-share one broker without colliding. A Last Will marks every entity **unavailable** if the
-Mac sleeps or the service stops.
+share one broker without colliding.
+
+The status payload looks like `{"availability": "online", "call": "ON", "app": "zoom.us"}`.
+If the Mac powers off or sleeps, or the service stops, a Last Will resets it to
+`{"availability": "offline", "call": "OFF", "app": "None"}`: the call sensors read **off** /
+`None` rather than unavailable, and only the notify entity becomes **unavailable**.
 
 ## Requirements
 
@@ -130,6 +132,7 @@ data:
 | `url`      | Opened when the notification is clicked                             |
 | `image`    | HA path (`/api/camera_proxy/camera.x`, `/local/x.png`) or absolute URL |
 | `actions`  | List of `{title, url}` buttons                                      |
+| `timeout`  | Seconds after which the notification is dismissed automatically     |
 
 ```yaml
 action: mqtt.publish
@@ -144,7 +147,8 @@ data:
       "actions": [
         {"title": "Open camera", "url": "http://homeassistant.local:8123/dashboard-cameras"},
         {"title": "Unlock", "url": "http://homeassistant.local:8123/dashboard-door"}
-      ]
+      ],
+      "timeout": 300
     } | tojson }}
 ```
 
@@ -193,9 +197,9 @@ mosquitto_sub -h <broker> -u "$MQTT_USER" -P "$MQTT_PASS" -v \
   -t 'maqtt/#' -t 'homeassistant/+/+/config'
 ```
 
-You should see the three retained discovery configs and, under your hostname slug, an
-`OFF` state plus a `None` app. Join a call (or open Photo Booth / start dictation) and the
-state flips to `ON` and the app sensor shows the responsible app. Publish to
+You should see the three retained discovery configs and, under your hostname slug, a
+`status` message with `call` `OFF` and `app` `None`. Join a call (or open Photo Booth /
+start dictation) and `call` flips to `ON` and `app` shows the responsible app. Publish to
 `maqtt/<slug>/notify` to trigger a notification.
 
 ## Managing the service

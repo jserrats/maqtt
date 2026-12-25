@@ -11,7 +11,8 @@ import UserNotifications
 ///       "message": "Someone is at the door",
 ///       "url": "https://ha.local/dashboard-cameras",
 ///       "image": "/api/camera_proxy/camera.front_door",
-///       "actions": [{"title": "Open camera", "url": "https://ha.local/..."}]
+///       "actions": [{"title": "Open camera", "url": "https://ha.local/..."}],
+///       "timeout": 300
 ///     }
 ///
 /// A non-JSON payload is shown as-is, as the message.
@@ -30,6 +31,8 @@ struct DesktopNotification: Decodable {
     var image: String?
     /// Buttons, each opening a URL.
     var actions: [Action]?
+    /// Seconds after which the notification is removed from Notification Center.
+    var timeout: TimeInterval?
 
     static func parse(_ data: Data) -> DesktopNotification? {
         if let n = try? JSONDecoder().decode(DesktopNotification.self, from: data) {
@@ -111,11 +114,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             }
         }
 
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let id = UUID().uuidString
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         do {
             try await center?.add(request)
         } catch {
             log("failed to post notification: \(error)")
+            return
+        }
+
+        if let timeout = n.timeout, timeout > 0 {
+            try? await Task.sleep(for: .seconds(timeout))
+            center?.removeDeliveredNotifications(withIdentifiers: [id])
         }
     }
 

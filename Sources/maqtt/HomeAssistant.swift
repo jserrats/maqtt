@@ -14,8 +14,10 @@ import NIOPosix
 /// payload straight to the notify topic; see `DesktopNotification`.
 ///
 /// On connect it publishes retained discovery configs (so HA auto-creates the entities),
-/// subscribes to the notify topic and marks itself available. A Last Will marks the
-/// device unavailable if the Mac sleeps or the process dies.
+/// and subscribes to the notify topic. Call status and connectivity share one retained JSON
+/// topic because MQTT allows a single Last Will per client: if the Mac powers off, sleeps
+/// or the process dies, that one message resets the call sensors to "not in a call" (they
+/// never become unavailable) and marks only the notify entity unavailable.
 final class HomeAssistant {
     private let config: Config
     private let client: MQTTClient
@@ -25,9 +27,7 @@ final class HomeAssistant {
     private let onNotification: (Data) -> Void
 
     private var baseTopic: String { "\(config.topicPrefix)/\(slug)" }
-    private var stateTopic: String { "\(baseTopic)/call/state" }
-    private var appTopic: String { "\(baseTopic)/call/app" }
-    private var availabilityTopic: String { "\(baseTopic)/availability" }
+    private var statusTopic: String { "\(baseTopic)/status" }
     var notifyTopic: String { "\(baseTopic)/notify" }
     private var stateDiscoveryTopic: String { "\(config.discoveryPrefix)/binary_sensor/\(slug)_maqtt_call/config" }
     private var appDiscoveryTopic: String { "\(config.discoveryPrefix)/sensor/\(slug)_maqtt_call_app/config" }
@@ -58,13 +58,12 @@ final class HomeAssistant {
         }
     }
 
-    /// Connects (with LWT), publishes availability + discovery configs, and subscribes
-    /// to the notify topic.
+    /// Connects (with LWT), publishes discovery configs, and subscribes to the notify
+    /// topic. The caller must then publish the current status, which also marks us online.
     func connectAndAnnounce() throws {
         let will: (topicName: String, payload: ByteBuffer, qos: MQTTQoS, retain: Bool) =
-            (availabilityTopic, ByteBuffer(string: "offline"), .atLeastOnce, true)
+            (statusTopic, ByteBuffer(string: offlinePayload), .atLeastOnce, true)
         _ = try client.connect(will: will).wait()
-        publish(availabilityTopic, "online", retain: true)
         publish(stateDiscoveryTopic, stateDiscoveryPayload(), retain: true)
         publish(appDiscoveryTopic, appDiscoveryPayload(), retain: true)
         publish(notifyDiscoveryTopic, notifyDiscoveryPayload(), retain: true)
@@ -95,13 +94,12 @@ final class HomeAssistant {
 
     func publishStatus(_ status: CallStatus) {
         lastStatus = status
-        publish(stateTopic, status.inCall ? "ON" : "OFF", retain: true)
-        publish(appTopic, status.app, retain: true)
+        publish(statusTopic, statusPayload(status, online: true), retain: true)
     }
 
-    /// Marks the device unavailable and tears down the connection.
+    /// Reports "not in a call", marks the notify entity unavailable, and tears down the connection.
     func shutdown() {
-        publish(availabilityTopic, "offline", retain: true)
+        publish(statusTopic, offlinePayload, retain: true)
         try? client.disconnect().wait()
         try? client.syncShutdownGracefully()
     }
@@ -125,12 +123,16 @@ final class HomeAssistant {
         ]
     }
 
-    private var availabilityDict: [String: Any] {
-        [
-            "availability_topic": availabilityTopic,
-            "payload_available": "online",
-            "payload_not_available": "offline",
-        ]
+    private var offlinePayload: String {
+        statusPayload(CallStatus(inCall: false, app: "None"), online: false)
+    }
+
+    private func statusPayload(_ status: CallStatus, online: Bool) -> String {
+        encode([
+            "availability": online ? "online" : "offline",
+            "call": status.inCall ? "ON" : "OFF",
+            "app": status.app,
+        ])
     }
 
     private func stateDiscoveryPayload() -> String {
@@ -138,21 +140,23 @@ final class HomeAssistant {
             "name": config.sensorName,
             "unique_id": "\(slug)_maqtt_call",
             "device_class": config.deviceClass,
-            "state_topic": stateTopic,
+            "state_topic": statusTopic,
+            "value_template": "{{ value_json.call }}",
             "payload_on": "ON",
             "payload_off": "OFF",
             "device": deviceDict,
-        ].merging(availabilityDict) { a, _ in a })
+        ])
     }
 
     private func appDiscoveryPayload() -> String {
         encode([
             "name": "\(config.sensorName) App",
             "unique_id": "\(slug)_maqtt_call_app",
-            "state_topic": appTopic,
+            "state_topic": statusTopic,
+            "value_template": "{{ value_json.app }}",
             "icon": "mdi:application",
             "device": deviceDict,
-        ].merging(availabilityDict) { a, _ in a })
+        ])
     }
 
     /// HA's MQTT notify entity only passes the message (as `value`) to the template, so
@@ -164,8 +168,12 @@ final class HomeAssistant {
             "command_topic": notifyTopic,
             "command_template": "{{ {\"message\": value} | tojson }}",
             "icon": "mdi:message-badge",
+            "availability_topic": statusTopic,
+            "availability_template": "{{ value_json.availability }}",
+            "payload_available": "online",
+            "payload_not_available": "offline",
             "device": deviceDict,
-        ].merging(availabilityDict) { a, _ in a })
+        ])
     }
 
     private func encode(_ dict: [String: Any]) -> String {
